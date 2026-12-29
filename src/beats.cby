@@ -1,0 +1,309 @@
+// beats.cby -- CabDrum's beats: what one is, written as text (the
+// built-in ones, and yours, saved), and the built-in library.
+//
+// A beat is a bar of steps for each of its drums, twice over: the beat
+// itself, and a fill (played every fourth bar, when fills are on). As
+// text, a beat is a few lines:
+//
+//	beat Rock 8ths
+//	style Rock
+//	tempo 100
+//	steps 16 4                    16 steps a bar, 4 to a beat
+//	swing 50                      straight (66: a shuffle's lilt)
+//	kick   | X.......X.x..... | X.......X.......
+//	snare  | ....X.......X... | ....X...x.xxXxXX
+//
+// Each drum's line: its name (as sound knows drums), its steps in the
+// beat, and in the fill (the beat's again, if it's left out). X is an
+// accent, x a hit, g a ghost note (a quiet one), . silent.
+
+use strings
+
+struct drum_row {
+	str Drum
+	list double Beat
+	list double Fill
+}
+
+struct beat {
+	str Name
+	str Style
+	int Tempo
+	int Steps
+	int PerBeat
+	double Swing
+	list drum_row Rows
+	bool Mine                    // one of yours (saved), not one of the library's
+}
+
+// a step's mark as its level, and back
+double beats.level_of char Mark {
+	if Mark == 'X' {
+		return 1.0
+	}
+	if Mark == 'x' {
+		return 0.7
+	}
+	if Mark == 'g' {
+		return 0.35
+	}
+	return 0.0
+}
+
+str beats.mark_of double Level {
+	if Level >= 0.85 {
+		return "X"
+	}
+	if Level >= 0.5 {
+		return "x"
+	}
+	if Level > 0.0 {
+		return "g"
+	}
+	return "."
+}
+
+list double beats.steps_of const str &Marks, int Steps {
+	list double Out
+	str M = Marks.trim
+	for I in Steps {
+		Out.add I < M.length ? beats.level_of(M[I]) : 0.0
+	}
+	return Out
+}
+
+str beats.marks_of const list double &Levels {
+	str Out
+	for L in Levels {
+		Out += beats.mark_of L
+	}
+	return Out
+}
+
+// a beat, read from its text (Name "" if it isn't one)
+beat beats.read const str &Text {
+	beat B = {.Tempo = 100, .Steps = 16, .PerBeat = 4, .Swing = 50.0}
+	for Raw in Text.split "\n" {
+		str Line = Raw.trim
+		if Line.length == 0 || Line[0] == '#' {
+			continue
+		}
+		if Line.contains "|" {
+			list str Parts = Line.split "|"
+			drum_row R = {.Drum = Parts[0].trim}
+			R.Beat = beats.steps_of Parts[1], B.Steps
+			R.Fill = beats.steps_of Parts.length > 2 ? Parts[2] : Parts[1], B.Steps
+			B.Rows.add R
+			continue
+		}
+		long Space = Line.find " "
+		if Space < 0 {
+			continue
+		}
+		str Key = Line[0 to Space - 1]
+		str Value = Line[Space + 1 to].trim
+		if Key == "beat" {
+			B.Name = Value.copy
+		} else if Key == "style" {
+			B.Style = Value.copy
+		} else if Key == "tempo" {
+			B.Tempo = Value.to_int
+		} else if Key == "swing" {
+			B.Swing = Value.to_double
+		} else if Key == "steps" {
+			list str Two = Value.split " "
+			B.Steps = Two[0].to_int
+			B.PerBeat = Two.length > 1 ? Two[Two.length - 1].to_int : 4
+		}
+	}
+	if B.Steps < 1 || B.Steps > 64 {
+		B.Steps = 16
+	}
+	if B.PerBeat < 1 || B.PerBeat > B.Steps {
+		B.PerBeat = 4
+	}
+	if B.Tempo < 20 || B.Tempo > 300 {
+		B.Tempo = 100
+	}
+	return B
+}
+
+// a beat as text, to save
+str beats.write const beat &B {
+	str T = "beat " + B.Name + "\n"
+	T += "style " + B.Style + "\n"
+	T += "tempo " + B.Tempo.text + "\n"
+	T += "steps " + B.Steps.text + " " + B.PerBeat.text + "\n"
+	T += "swing " + ((int)B.Swing).text + "\n"
+	for R in B.Rows {
+		T += R.Drum + " | " + beats.marks_of(R.Beat) + " | " + beats.marks_of(R.Fill) + "\n"
+	}
+	return T
+}
+
+// its time signature, as it's said: "4/4", "3/4", "6/8", "12/8"
+str beats.signature const beat &B {
+	int Beats = B.Steps / B.PerBeat
+	if B.PerBeat == 3 {
+		return (Beats * 3).text + "/8"
+	}
+	return Beats.text + "/4"
+}
+
+// every step of every row the length of the bar (after its length changed)
+void beats.fit beat &B {
+	for I in B.Rows.length {
+		while B.Rows[I].Beat.length < B.Steps {
+			B.Rows[I].Beat.add 0.0
+		}
+		while B.Rows[I].Beat.length > B.Steps {
+			long Last = B.Rows[I].Beat.length - 1
+			B.Rows[I].Beat.remove_at Last
+		}
+		while B.Rows[I].Fill.length < B.Steps {
+			B.Rows[I].Fill.add 0.0
+		}
+		while B.Rows[I].Fill.length > B.Steps {
+			long Last = B.Rows[I].Fill.length - 1
+			B.Rows[I].Fill.remove_at Last
+		}
+	}
+}
+
+// a drum's name, short, as a row's label: "Open hat"
+str beats.label const str &Drum {
+	if Drum == "hi-hat" || Drum == "closed hi-hat" {
+		return "Hi-hat"
+	}
+	if Drum == "open hi-hat" {
+		return "Open hat"
+	}
+	if Drum == "pedal hi-hat" {
+		return "Pedal hat"
+	}
+	if Drum == "side stick" {
+		return "Rim"
+	}
+	if Drum.length == 0 {
+		return ""
+	}
+	return Drum[0 to 0].upper + Drum[1 to]
+}
+
+// the drums to add to a beat, in the order they're offered
+list str beats.drum_choices {
+	return {"kick", "snare", "hi-hat", "open hi-hat", "pedal hi-hat", "rim", "clap", "high tom", "mid tom", "low tom", "floor tom", "crash", "ride", "ride bell", "china", "splash", "tambourine", "cowbell", "shaker", "claves", "high wood block", "low wood block", "high bongo", "low bongo", "high conga", "low conga", "triangle"}
+}
+
+// ---- the library
+
+list beat beats.library {
+	list beat All
+	for Text in beats.library_text.split "\n\n" {
+		beat B = beats.read Text
+		if B.Name.length > 0 {
+			All.add B
+		}
+	}
+	return All
+}
+
+str beats.library_text {
+	str T = ""
+	T += "beat First beat\nstyle Starting out\ntempo 80\nsteps 16 4\n"
+	T += "kick | X.......X....... | X.......X.......\n"
+	T += "snare | ....X.......X... | ....X...x.x.x.x.\n"
+	T += "hi-hat | X...x...X...x... | X...x...........\n\n"
+
+	T += "beat Eighths\nstyle Starting out\ntempo 90\nsteps 16 4\n"
+	T += "kick | X.......X....... | X.......X.......\n"
+	T += "snare | ....X.......X... | ....X.......xxxx\n"
+	T += "hi-hat | X.x.x.x.X.x.x.x. | X.x.x.x.X.x.....\n\n"
+
+	T += "beat Rock 8ths\nstyle Rock\ntempo 100\nsteps 16 4\n"
+	T += "kick | X.......X.x..... | X.......X.......\n"
+	T += "snare | ....X.......X... | ....X...........\n"
+	T += "hi-hat | X.x.x.x.X.x.x.x. | X.x.x.x.........\n"
+	T += "high tom | ................ | ........x.x.....\n"
+	T += "floor tom | ................ | ............x.XX\n\n"
+
+	T += "beat Rock 16ths\nstyle Rock\ntempo 92\nsteps 16 4\n"
+	T += "kick | X.....x.X.x..... | X.....x.X.......\n"
+	T += "snare | ....X.......X... | ....X...xxxxXxxX\n"
+	T += "hi-hat | XxxxXxxxXxxxXxxx | XxxxXxxx........\n\n"
+
+	T += "beat Ballad\nstyle Rock\ntempo 70\nsteps 16 4\n"
+	T += "kick | X......xX....... | X......xX.......\n"
+	T += "rim | ....X.......X... | ....X...........\n"
+	T += "hi-hat | x.x.x.x.x.x.x.x. | x.x.x.x.........\n"
+	T += "high tom | ................ | ........x.x.....\n"
+	T += "floor tom | ................ | ............x.x.\n\n"
+
+	T += "beat Four on the floor\nstyle Pop and disco\ntempo 118\nsteps 16 4\n"
+	T += "kick | X...X...X...X... | X...X...X...X...\n"
+	T += "snare | ....X.......X... | ....X...x.xxXxXx\n"
+	T += "hi-hat | x...x...x...x... | x...x...........\n"
+	T += "open hi-hat | ..x...x...x...x. | ..x...x.........\n\n"
+
+	T += "beat Motown\nstyle Soul\ntempo 110\nsteps 16 4\n"
+	T += "kick | X.....x.X.....x. | X.....x.X.......\n"
+	T += "snare | X...X...X...X... | X...X...xxxxXxXx\n"
+	T += "tambourine | ....X.......X... | ....X...........\n"
+	T += "hi-hat | x.x.x.x.x.x.x.x. | x.x.x.x.........\n\n"
+
+	T += "beat Funk\nstyle Funk\ntempo 96\nsteps 16 4\n"
+	T += "kick | X.x....x..x..... | X.x....x........\n"
+	T += "snare | ....X..g.g..X..g | ....X..g.gX.XxXX\n"
+	T += "hi-hat | XxXxXxXxXxXxXxXx | XxXxXxXx........\n\n"
+
+	T += "beat Hip hop\nstyle Hip hop\ntempo 88\nsteps 16 4\nswing 58\n"
+	T += "kick | X......x..X..... | X......x..X.....\n"
+	T += "snare | ....X.......X... | ....X.......X.xx\n"
+	T += "hi-hat | x.x.x.x.x.x.x.x. | x.x.x.x.x.x.x...\n\n"
+
+	T += "beat Shuffle\nstyle Shuffle and blues\ntempo 100\nsteps 12 3\n"
+	T += "kick | X.....X..... | X.....X.....\n"
+	T += "snare | ...X.....X.. | ...X..x.xXxX\n"
+	T += "hi-hat | X.xX.xX.xX.x | X.xX.x......\n\n"
+
+	T += "beat Slow blues 12/8\nstyle Shuffle and blues\ntempo 60\nsteps 12 3\n"
+	T += "kick | X.....X..... | X.....X.....\n"
+	T += "snare | ...X.....X.. | ...X.....xxx\n"
+	T += "hi-hat | XxxXxxXxxXxx | XxxXxxXxx...\n\n"
+
+	T += "beat Jazz swing\nstyle Jazz\ntempo 140\nsteps 12 3\n"
+	T += "ride | X..X.xX..X.x | X..X.xX.....\n"
+	T += "pedal hi-hat | ...X.....X.. | ...X.....X..\n"
+	T += "kick | g.....g..... | g.....g.....\n"
+	T += "snare | ............ | ...x.x..xX.X\n\n"
+
+	T += "beat One drop\nstyle Reggae\ntempo 75\nsteps 12 3\n"
+	T += "kick | ......X..... | ......X.....\n"
+	T += "rim | ......X..... | ......X..xxX\n"
+	T += "hi-hat | X.xX.xX.xX.x | X.xX.xX.....\n\n"
+
+	T += "beat Bossa nova\nstyle Latin\ntempo 130\nsteps 16 4\n"
+	T += "kick | X..xX..xX..xX..x | X..xX..xX..xX..x\n"
+	T += "rim | X..X..X...X..X.. | X..X..X...X.X.X.\n"
+	T += "hi-hat | x.x.x.x.x.x.x.x. | x.x.x.x.x.x.x.x.\n\n"
+
+	T += "beat Train beat\nstyle Country\ntempo 110\nsteps 16 4\n"
+	T += "kick | X.......X....... | X.......X.......\n"
+	T += "snare | xgxgXgxgxgxgXgxg | xgxgXgxgXxXxXXXX\n\n"
+
+	T += "beat Punk\nstyle Punk\ntempo 180\nsteps 16 4\n"
+	T += "kick | X...X...X...X... | X...X...X...X...\n"
+	T += "snare | ..X...X...X...X. | ..X...X.xxxxXXXX\n"
+	T += "hi-hat | X.X.X.X.X.X.X.X. | X.X.X.X.........\n\n"
+
+	T += "beat Waltz\nstyle Waltz and 6/8\ntempo 140\nsteps 12 4\n"
+	T += "kick | X........... | X...........\n"
+	T += "snare | ....x...x... | ....x.x.x.xx\n"
+	T += "hi-hat | X...x...x... | X...x.......\n\n"
+
+	T += "beat 6/8 ballad\nstyle Waltz and 6/8\ntempo 60\nsteps 6 3\n"
+	T += "kick | X..... | X.....\n"
+	T += "snare | ...X.. | ...Xxx\n"
+	T += "hi-hat | xxxxxx | xxx...\n"
+	return T
+}

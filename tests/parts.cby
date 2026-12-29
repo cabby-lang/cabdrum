@@ -1,0 +1,31 @@
+// CabDrum's parts: the library, a beat written and read again, marks
+use local ../src/beats
+
+void main {
+	list beat All = beats.library
+	println "library " + All.length.text
+	bool Even = true
+	for B in All {
+		for R in B.Rows {
+			if R.Beat.length != B.Steps || R.Fill.length != B.Steps {
+				Even = false
+				println "uneven: " + B.Name + " " + R.Drum
+			}
+		}
+	}
+	println "rows fit their bars: " + Even.text
+	beat Rock = All[2].copy
+	str Text = beats.write Rock
+	beat Back = beats.read Text
+	println "again: " + (beats.write(Back) == Text).text + " " + Back.Name + " " + Back.Rows.length.text
+	println "marks: " + beats.marks_of(beats.steps_of("Xxg.", 4))
+	list str Sigs
+	for B in All {
+		Sigs.add beats.signature(B)
+	}
+	println "times: " + Sigs[0] + " " + Sigs[16] + " " + Sigs[17]
+	beat Short = Rock.copy
+	Short.Steps = 12
+	beats.fit Short
+	println "fitted: " + Short.Rows[0].Beat.length.text + " " + beats.label("open hi-hat")
+}
