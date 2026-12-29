@@ -492,6 +492,8 @@ object drummer : gui.window {
 		C.set_color On ? ON_ACCENT.copy : SUBTEXT.copy
 		look.write_centered C, X + W / 2.0, 17.0, Words
 		zone_add X, 4.0, W, 44.0, "page", N
+		int Tab = C.part "tab", Words, X, 4.0, W, 44.0
+		C.part_selected Tab, On
 	}
 
 	// a chip: words in a rounded box, a zone; its width
@@ -731,6 +733,8 @@ object drummer : gui.window {
 			C.set_color Mine ? ACCENT.copy : TEXT.copy
 			C.write X + 18.0, Ry + (Rh - 15.0 * S) / 2.0, beats.label(Now.Rows[T].Drum)
 			zone_add X + 10.0, Ry - 2.0, Label, Rh + 4.0, "track", (int)T
+			int Row = C.part "item", beats.label(Now.Rows[T].Drum), X + 10.0, Ry - 2.0, Label, Rh + 4.0
+			C.part_selected Row, Mine
 			for I in Now.Steps {
 				double Level = Pattern == 0 ? Now.Rows[T].Beat[I] : Now.Rows[T].Fill[I]
 				double Px = Gx + Cell * (double)I
@@ -744,6 +748,8 @@ object drummer : gui.window {
 					C.round_rectangle Px + 1.0, Ry, Cell - 2.0, Rh, 3.0
 				}
 				zone_add Px, Ry - 2.0, Cell, Rh + 4.0, "cell", (int)T * 100 + (int)I
+				int Step = C.part "toggle", beats.label(Now.Rows[T].Drum) + ", step " + ((int)I + 1).text, Px, Ry - 2.0, Cell, Rh + 4.0
+				C.part_checked Step, Level > 0.0
 			}
 		}
 		double Ey = Top + (double)Now.Rows.length * (Rh + 4.0) + 8.0
@@ -906,6 +912,8 @@ object drummer : gui.window {
 			C.set_color On ? ACCENT.copy : TEXT.copy
 			C.write X + 36.0, Ly + 13.0 * S, Items[I]
 			zone_add X + 20.0, Ly, W - 40.0, 46.0 * S, "pick", Choosing == "beats" ? Beat : (int)I
+			int Item = C.part "item", Items[I], X + 20.0, Ly, W - 40.0, 46.0 * S
+			C.part_selected Item, On
 			Ly += 48.0 * S
 			Beat++
 		}
