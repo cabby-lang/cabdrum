@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=CabDrum
+GenericName=Drum machine
+Comment=Beats to practise and teach with: a count-in, a click, fills, drums left out to play
+Exec=cabdrum
+Icon=cabdrum
+Terminal=false
+Categories=AudioVideo;Audio;Music;Education;
+StartupWMClass=cabdrum

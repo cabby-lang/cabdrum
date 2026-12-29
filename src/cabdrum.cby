@@ -1,0 +1,1152 @@
+// cabdrum.cby -- CabDrum: a drum machine for practice and teaching, in
+// Cabby, on the desktop and on a phone, in the suite's look.
+//
+// Beats to play along with (rock, funk, shuffle, swing, bossa, a waltz
+// ...), each with a fill, and beats of your own. Play has a big count of
+// the beat, to read from across a room; a count-in; a click; fills every
+// fourth bar; a tempo that rises as you practise; and drums left out, for
+// a student to play. Beat changes a beat, a step at a time; Pads are
+// drums to play along on.
+//
+// The beat is played by Cabby's sound.sequencer: each hit played by the
+// sound itself at its exact moment, so it's steady however busy the
+// program is, on a phone as on a computer. The drums are the SoundFont's
+// kit (on a computer that has one), or Cabby's own (a phone).
+//
+// A beat goes out as a MIDI file and a WAV file, into ~/Music/CabDrum:
+// CabBus opens the MIDI file as a drum track (Open in CabBus does it).
+//
+//	Space           started, or stopped
+//	Tab             Play, Beat, Pads
+//	Up, Down        a beat a minute faster or slower (Page Up, Page Down: ten)
+//	T               the tempo tapped in
+//	A S D F J K L ; on Pads: the pads
+//	Escape          a list closed, or stopped (a phone's Back)
+//
+// Its settings are kept (settings "cabdrum"): the beat, the count-in, the
+// click, fills, speeding up. Beats of your own are kept in its save
+// folder, as text (beats.cby says how).
+
+use gui
+use sound
+use settings
+use directories
+use files
+use shell
+use math
+use time
+use look
+use local beats
+
+const int TABS_H = 52          // the tabs' card
+const str STOP_RED = "#d20f39"  // Stop's button: a strong red, white words on it
+const int SPEED_BARS = 4       // speeding up: a little faster every so many bars
+
+struct zone {
+	double X
+	double Y
+	double W
+	double H
+	str What
+	int N
+}
+
+object drummer : gui.window {
+	gui.canvas C
+	list zone Zones
+	str Page = "play"            // "beat", "pads"
+	str Choosing                 // a list open over the page: "beats", "drums", or ""
+	double ListScroll
+	double S = 1.0                // how much bigger everything is drawn (the room it has)
+	bool Tells                   // $CABDRUM_TELL: what it does, printed (for its tests)
+	bool ShowZones               // $CABDRUM_ZONES: where what can be tapped is, printed as it's drawn (for its tests)
+	str Said                     // a line said along the bottom (saved where)
+
+	// ---- the beat
+	list beat Library            // the library's, then yours
+	int Chosen                   // its place in the library
+	beat Now                     // the beat, as it's been changed
+	sound.sequencer Seq
+	int Track                    // the drum being changed, on Beat
+	int Pattern                  // 0 the beat, 1 the fill
+
+	// ---- practising
+	int Bpm = 100
+	bool CountIn = true
+	bool Click
+	bool Fills = true
+	int SpeedUp                  // beats a minute faster every SPEED_BARS bars (0: never)
+	list bool Muted
+	bool Playing
+	int SpedAt = -1              // (the bar it last sped up at)
+	str Shown                    // (what the count showed when it was last drawn)
+	int ToldBar = -1             // (the bar last told, for the tests)
+	list long Taps
+	list long PadLit             // (each pad: when it was last struck)
+
+	void build {
+		set_title "CabDrum"
+		set_size 480, 820
+		set_background "transparent"
+		if !look.cards {
+			set_margin 0
+		}
+		Tells = shell.has "CABDRUM_TELL"
+		ShowZones = shell.has "CABDRUM_ZONES"
+		CountIn = settings.yes "cabdrum", "count_in", true
+		Click = settings.yes "cabdrum", "click", false
+		Fills = settings.yes "cabdrum", "fills", true
+		SpeedUp = settings.number "cabdrum", "speed_up", 0
+		if SpeedUp != 0 && SpeedUp != 2 && SpeedUp != 5 {
+			SpeedUp = 0
+		}
+		Seq = sound.new_sequencer
+		fresh_library
+		str Last = settings.get "cabdrum", "beat", "Rock 8ths"
+		int At = 0
+		for I in Library.length {
+			if Library[I].Name == Last {
+				At = (int)I
+			}
+		}
+		choose At
+		if shell.has "CABDRUM_PAGE" {
+			Page = shell.get "CABDRUM_PAGE"
+		}
+		C = add_canvas 0, 0
+		C.on_draw draw
+		C.on_click clicked
+		C.on_mouse_move moved
+		C.on_wheel wheeled
+		C.on_pan panned
+		C.set_description "CabDrum: a drum machine"
+		on_key typed
+		every time.milliseconds(30), tick
+	}
+
+	// ---- beats
+
+	str beats_folder const {
+		return directories.save_folder("cabdrum") + "/beats"
+	}
+
+	void fresh_library {
+		Library = beats.library
+		str Folder = beats_folder
+		if directories.exists Folder {
+			for Name in directories.list Folder {
+				if !Name.ends_with(".beat") {
+					continue
+				}
+				beat B = beats.read files.read(Folder + "/" + Name)
+				if B.Name.length > 0 {
+					B.Mine = true
+					B.Style = "Yours"
+					Library.add B
+				}
+			}
+		}
+	}
+
+	// a beat from the library, ready to play and change
+	void choose int At {
+		bool Was = Playing
+		if Playing {
+			stop
+		}
+		Chosen = At < 0 || At >= Library.length ? 0 : At
+		Now = Library[Chosen].copy
+		Bpm = Now.Tempo
+		Track = 0
+		Pattern = 0
+		Muted.clear
+		for R in Now.Rows {
+			Muted.add false
+		}
+		load
+		settings.set "cabdrum", "beat", Now.Name
+		tell "beat " + Now.Name + " " + Now.Rows.length.text + " drums " + beats.signature(Now)
+		if Was {
+			start
+		}
+	}
+
+	// the beat, given to the sequencer (all of it, afresh)
+	void load {
+		Seq.stop
+		Seq = sound.new_sequencer
+		for R in Now.Rows {
+			Seq.add_drum R.Drum
+		}
+		Seq.set_steps Now.Steps, Now.PerBeat
+		send_steps
+		Seq.set_tempo Bpm
+		Seq.set_swing Now.Swing
+		send_practice
+	}
+
+	void send_steps {
+		for T in Now.Rows.length {
+			for I in Now.Steps {
+				Seq.set_in 0, (int)T, (int)I, Now.Rows[T].Beat[I]
+				Seq.set_in 1, (int)T, (int)I, Now.Rows[T].Fill[I]
+			}
+		}
+	}
+
+	// the count-in (a bar), the click, the fills, the drums left out
+	void send_practice {
+		Seq.set_count_in CountIn ? Now.Steps / Now.PerBeat : 0, Click
+		list int Order = {0}
+		if Fills {
+			Order = {0, 0, 0, 1}
+		}
+		Seq.set_order Order
+		for T in Muted.length {
+			Seq.set_track (int)T, 1.0, Muted[T]
+		}
+	}
+
+	void start {
+		SpedAt = -1
+		ToldBar = -1
+		Seq.play
+		Playing = true
+		tell "playing " + Bpm.text + (CountIn ? " counted in" : "")
+	}
+
+	void stop {
+		Seq.stop
+		Playing = false
+		tell "stopped"
+	}
+
+	void set_bpm int To {
+		int B = To < 30 ? 30 : (To > 300 ? 300 : To)
+		if B != Bpm {
+			Bpm = B
+			Seq.set_tempo Bpm
+			C.redraw
+		}
+	}
+
+	// a tap: the tempo, from the last few (a gap of two seconds starts again)
+	void tap {
+		long At = gui.now_ms
+		if Taps.length > 0 && At - Taps[Taps.length - 1] > 2000 {
+			Taps.clear
+		}
+		Taps.add At
+		while Taps.length > 6 {
+			Taps.remove_at 0
+		}
+		if Taps.length >= 2 {
+			long Span = Taps[Taps.length - 1] - Taps[0]
+			double Each = (double)Span / (double)(Taps.length - 1)
+			if Each > 0.0 {
+				set_bpm (int)(60000.0 / Each + 0.5)
+			}
+		}
+		C.redraw
+	}
+
+	// a step changed: Off, a hit, an accent, and round
+	void toggle_step int T, int I {
+		if T < 0 || T >= Now.Rows.length || I < 0 || I >= Now.Steps {
+			return
+		}
+		double Was = Pattern == 0 ? Now.Rows[T].Beat[I] : Now.Rows[T].Fill[I]
+		double To = Was <= 0.0 ? 0.7 : (Was < 0.85 ? 1.0 : 0.0)
+		if Pattern == 0 {
+			Now.Rows[T].Beat[I] = To
+		} else {
+			Now.Rows[T].Fill[I] = To
+		}
+		Seq.set_in Pattern, T, I, To
+		Track = T
+		tell "step " + Now.Rows[T].Drum + " " + I.text + " " + beats.mark_of(To)
+	}
+
+	// the bar's length changed: 4/4, 3/4, 6/8, or 4/4 in triplets
+	void set_time int Steps, int PerBeat {
+		bool Was = Playing
+		if Playing {
+			stop
+		}
+		Now.Steps = Steps
+		Now.PerBeat = PerBeat
+		beats.fit Now
+		load
+		tell "time " + beats.signature(Now)
+		if Was {
+			start
+		}
+	}
+
+	void add_drum const str &Drum {
+		if Now.Rows.length >= 16 {
+			return
+		}
+		drum_row R = {.Drum = Drum.copy}
+		for I in Now.Steps {
+			R.Beat.add 0.0
+			R.Fill.add 0.0
+		}
+		Now.Rows.add R
+		Muted.add false
+		Track = (int)Now.Rows.length - 1
+		bool Was = Playing
+		load
+		if Was {
+			Seq.play
+		}
+		tell "added " + Drum
+	}
+
+	void remove_drum {
+		if Now.Rows.length <= 1 || Track >= Now.Rows.length {
+			return
+		}
+		Now.Rows.remove_at Track
+		Muted.remove_at Track
+		Track = Track > 0 ? Track - 1 : 0
+		bool Was = Playing
+		load
+		if Was {
+			Seq.play
+		}
+	}
+
+	// kept as one of yours: its own name, or "Name (yours)", made new
+	void save_beat {
+		directories.make beats_folder
+		if !Now.Mine {
+			str Base = Now.Name + " (yours)"
+			str Name = Base.copy
+			int N = 2
+			while has_beat Name {
+				Name = Base + " " + N.text
+				N++
+			}
+			Now.Name = Name.copy
+		}
+		Now.Tempo = Bpm
+		Now.Mine = true
+		Now.Style = "Yours"
+		str Path = beats_folder + "/" + file_name(Now.Name) + ".beat"
+		files.write Path, beats.write(Now)
+		str Keep = Now.Name.copy
+		fresh_library
+		for I in Library.length {
+			if Library[I].Name == Keep {
+				Chosen = (int)I
+			}
+		}
+		settings.set "cabdrum", "beat", Keep
+		Said = "Saved as " + Keep
+		tell "saved " + Keep
+	}
+
+	void delete_beat {
+		if !Now.Mine {
+			return
+		}
+		str Path = beats_folder + "/" + file_name(Now.Name) + ".beat"
+		if files.exists Path {
+			files.delete Path
+		}
+		Said = "Deleted " + Now.Name
+		tell "deleted " + Now.Name
+		fresh_library
+		choose 0
+	}
+
+	bool has_beat const str &Name {
+		for B in Library {
+			if B.Name == Name {
+				return true
+			}
+		}
+		return false
+	}
+
+	str file_name const str &Name const {
+		str Out
+		for I in Name.length {
+			char Ch = Name[I]
+			Out += Ch == '/' || Ch == '\\' || Ch == ':' ? "-" : Name[I to I]
+		}
+		return Out
+	}
+
+	// out, as MIDI (CabBus opens it as a drum track) and WAV: four bars,
+	// fills as they're set; where they went
+	str export_beat {
+		str Folder = shell.has("ANDROID_ROOT") ? directories.save_folder("cabdrum") + "/out" : directories.home + "/Music/CabDrum"
+		directories.make Folder
+		str Base = Folder + "/" + file_name(Now.Name)
+		Seq.song(4).save Base + ".mid"
+		Seq.save_wav Base + ".wav", 4
+		Said = "Saved " + Base + ".mid and .wav"
+		tell "exported " + files.exists(Base + ".mid").text + " " + files.exists(Base + ".wav").text
+		return Base + ".mid"
+	}
+
+	void open_in_cabbus {
+		str Midi = export_beat
+		if Tells {
+			tell "cabbus " + Midi
+			return
+		}
+		str Found = shell.run("command -v cabbus 2>/dev/null").trim
+		if Found.length == 0 {
+			Said = "CabBus isn't installed: the MIDI file's in " + Midi
+			return
+		}
+		shell.run "setsid cabbus '" + Midi.replace("'", "") + "' >/dev/null 2>&1 &"
+		Said = "Opened in CabBus"
+	}
+
+	// ---- time
+
+	void tick {
+		if !Playing {
+			return
+		}
+		int Bar = Seq.bar
+		int Step = Seq.step
+		int Count = Seq.counting
+		// speeding up: every few bars, a little faster
+		if SpeedUp > 0 && Bar > 0 && Bar % SPEED_BARS == 0 && Bar != SpedAt && Count == 0 {
+			SpedAt = Bar
+			set_bpm Bpm + SpeedUp
+			tell "faster " + Bpm.text
+		}
+		str Shows = Bar.text + " " + Step.text + " " + Count.text + " " + Bpm.text
+		if Shows != Shown {
+			if Bar >= 0 && Bar != ToldBar && Tells {
+				tell "bar " + Bar.text + " pattern " + Seq.pattern.text
+			}
+			ToldBar = Bar
+			if Count > 0 {
+				tell "count " + Count.text
+			}
+			Shown = Shows
+			C.redraw
+		} else if Page == "pads" {
+			C.redraw
+		}
+	}
+
+	// ---- drawing
+
+	void zone_add double X, double Y, double W, double H, const str &What, int N {
+		Zones.add zone{.X = X, .Y = Y, .W = W, .H = H, .What = What.copy, .N = N}
+	}
+
+	str font const str &Face, int Points {
+		return Face + " " + ((int)((double)Points * S + 0.5)).text
+	}
+
+	void draw {
+		Zones.clear
+		C.fill_with look.window_fill
+		double W = (double)C.width
+		double H = (double)C.height
+		double G = look.gap
+		double Fit = W / 340.0 < H / 640.0 ? W / 340.0 : H / 640.0
+		S = Fit < 1.0 ? 1.0 : (Fit > 1.4 ? 1.4 : Fit)
+		draw_tabs W
+		double Y = (double)TABS_H + G
+		look.card_at C, 0.0, Y, W, H - Y
+		if Page == "beat" {
+			draw_beat 0.0, Y, W, H - Y
+		} else if Page == "pads" {
+			draw_pads 0.0, Y, W, H - Y
+		} else {
+			draw_play 0.0, Y, W, H - Y
+		}
+		if Choosing != "" {
+			draw_list 0.0, Y, W, H - Y
+		}
+		if ShowZones {
+			for Z in Zones {
+				println "zone " + Page + " " + Choosing + "|" + Z.What + "|" + Z.N.text + " " + ((int)(Z.X + Z.W / 2.0)).text + " " + ((int)(Z.Y + Z.H / 2.0)).text
+			}
+		}
+	}
+
+	void draw_tabs double W {
+		look.card_at C, 0.0, 0.0, W, (double)TABS_H
+		double Third = (W - 16.0) / 3.0
+		tab_pill 8.0, Third, "Play", "play", 0
+		tab_pill 8.0 + Third, Third, "Beat", "beat", 1
+		tab_pill 8.0 + Third * 2.0, Third, "Pads", "pads", 2
+	}
+
+	void tab_pill double X, double W, const str &Words, const str &Which, int N {
+		bool On = Page == Which
+		C.set_color On ? ACCENT.copy : CARD.copy
+		C.fill_round_rectangle X + 2.0, 8.0, W - 4.0, 36.0, look.control_radius
+		C.set_font font("Sans Bold", 14)
+		C.set_color On ? ON_ACCENT.copy : SUBTEXT.copy
+		look.write_centered C, X + W / 2.0, 17.0, Words
+		zone_add X, 4.0, W, 44.0, "page", N
+	}
+
+	// a chip: words in a rounded box, a zone; its width
+	double chip double X, double Y, const str &Words, const str &What, int N, bool On {
+		C.set_font font("Sans", 14)
+		double Wd = C.text_width(Words) + 28.0 * S
+		double Ch = 38.0 * S
+		C.set_color On ? ACCENT.copy : FIELD.copy
+		C.fill_round_rectangle X, Y, Wd, Ch, look.control_radius
+		C.set_color On ? ON_ACCENT.copy : TEXT.copy
+		C.write X + 14.0 * S, Y + (Ch - 17.0 * S) / 2.0, Words
+		zone_add X, Y, Wd, Ch, What, N
+		C.part "button", Words, X, Y, Wd, Ch
+		return Wd
+	}
+
+	double chip_width const str &Words {
+		C.set_font font("Sans", 14)
+		return C.text_width(Words) + 28.0 * S
+	}
+
+	// chips along, onto the next line when there's no more room; the y
+	// under them
+	double chips double X, double Y, double W, const list str &Words, const list str &Whats, const list int &Ns, const list bool &Ons {
+		double Cx = X
+		double Cy = Y
+		for I in Words.length {
+			double Wd = chip_width Words[I]
+			if Cx > X && Cx + Wd > X + W {
+				Cx = X
+				Cy += 46.0 * S
+			}
+			chip Cx, Cy, Words[I], Whats[I], Ns[I], Ons[I]
+			Cx += Wd + 8.0
+		}
+		return Cy + 46.0 * S
+	}
+
+	void round_button double X, double Y, double R, const str &Sign, const str &What {
+		C.set_color FIELD
+		C.fill_circle X, Y, R
+		C.set_font "Sans Bold " + ((int)(R * 0.8)).text
+		C.set_color TEXT
+		look.write_centered C, X, Y - R * 0.62, Sign
+		zone_add X - R, Y - R, R * 2.0, R * 2.0, What, 0
+		C.part "button", What, X - R, Y - R, R * 2.0, R * 2.0
+	}
+
+	void big_button double X, double Y, double W, const str &Words, const str &Fill, const str &Ink, const str &What {
+		double Bh = 60.0 * S
+		C.set_color Fill
+		C.fill_round_rectangle X, Y, W, Bh, look.control_radius * 1.5
+		C.set_font font("Sans Bold", 19)
+		C.set_color Ink
+		look.write_centered C, X + W / 2.0, Y + (Bh - 23.0 * S) / 2.0, Words
+		zone_add X, Y, W, Bh, What, 0
+		C.part "button", Words, X, Y, W, Bh
+	}
+
+	// the beat's chip, and its time signature
+	double draw_beat_chip double X, double Y, double W {
+		str Words = Now.Name + "  ▾"
+		chip X + 16.0, Y + 14.0, Words, "choose beat", 0, false
+		C.set_font font("Sans", 14)
+		C.set_color SUBTEXT
+		str Sig = signature_said
+		C.write X + W - 16.0 - C.text_width(Sig), Y + 14.0 + 10.0 * S, Sig
+		return Y + 14.0 + 38.0 * S + 12.0
+	}
+
+	str signature_said {
+		str Sig = beats.signature Now
+		if Now.PerBeat == 3 && Now.Steps == 12 {
+			Sig = "4/4 shuffled"
+		}
+		if Now.Swing > 51.0 {
+			Sig += " · swing " + ((int)Now.Swing).text + "%"
+		}
+		return Sig
+	}
+
+	// ---- Play: the count, big; the tempo; what to practise with
+
+	void draw_play double X, double Y, double W, double H {
+		double Top = draw_beat_chip X, Y, W
+		double Cx = X + W / 2.0
+		int Beats = Now.Steps / Now.PerBeat
+		int Step = Playing ? Seq.step : -1
+		int Count = Playing ? Seq.counting : 0
+		int Bar = Playing ? Seq.bar : -1
+		// the count: the beat, as big as it goes, read from across a room
+		str Big = "1"
+		str Under = Playing ? "" : "Press Start"
+		str BigInk = FAINT.copy
+		if Count > 0 {
+			Big = (Beats - Count + 1).text
+			Under = "Counting in"
+			BigInk = WARM.copy
+		} else if Step >= 0 {
+			Big = (Step / Now.PerBeat + 1).text
+			Under = "Bar " + (Bar + 1).text + (Seq.pattern == 1 ? " · fill" : "")
+			BigInk = Step / Now.PerBeat == 0 ? ACCENT.copy : TEXT.copy
+		}
+		C.set_font font("Sans Bold", 120)
+		C.set_color BigInk
+		look.write_centered C, Cx, Top - 6.0 * S, Big
+		double Ly = Top + 148.0 * S
+		// the beat's parts, said: 1 e & a, the one now lit
+		list str Parts = syllables Now.PerBeat
+		double Each = (W - 40.0) / (double)(Beats * Now.PerBeat)
+		Each = Each > 44.0 * S ? 44.0 * S : Each
+		double Row = Each * (double)(Beats * Now.PerBeat)
+		C.set_font font("Sans Bold", Now.PerBeat > 3 ? 15 : 17)
+		for I in Beats * Now.PerBeat {
+			int Within = (int)I % Now.PerBeat
+			str Word = Within == 0 ? ((int)I / Now.PerBeat + 1).text : Parts[Within].copy
+			bool Lit = (int)I == Step && Count == 0
+			double Px = Cx - Row / 2.0 + Each * (double)I
+			if Lit {
+				C.set_color Within == 0 ? ACCENT.copy : FIELD.copy
+				C.fill_round_rectangle Px + 1.0, Ly - 4.0, Each - 2.0, 30.0 * S, look.control_radius
+			}
+			C.set_color Lit ? (Within == 0 ? ON_ACCENT.copy : TEXT.copy) : (Within == 0 ? SUBTEXT.copy : FAINT.copy)
+			look.write_centered C, Px + Each / 2.0, Ly, Word
+		}
+		C.set_font font("Sans", 15)
+		C.set_color SUBTEXT
+		look.write_centered C, Cx, Ly + 38.0 * S, Under
+		// the tempo: − and + either side, tap, and a track along
+		double Ty = Ly + 76.0 * S
+		C.set_font font("Sans Bold", 46)
+		C.set_color TEXT
+		look.write_centered C, Cx, Ty, Bpm.text
+		zone_add Cx - 70.0 * S, Ty, 140.0 * S, 60.0 * S, "tempo", 0
+		C.set_font font("Sans", 13)
+		C.set_color SUBTEXT
+		look.write_centered C, Cx, Ty + 56.0 * S, "beats a minute"
+		round_button X + 20.0 + 28.0 * S, Ty + 30.0 * S, 28.0 * S, "−", "slower"
+		round_button X + W - 20.0 - 28.0 * S, Ty + 30.0 * S, 28.0 * S, "+", "faster"
+		double Tr = Ty + 86.0 * S
+		double Tx = X + 32.0
+		double Tw = W - 64.0
+		C.set_color TRACK
+		C.fill_round_rectangle Tx, Tr, Tw, 6.0, 3.0
+		double At = Tx + Tw * (double)(Bpm - 30) / 270.0
+		C.set_color ACCENT
+		C.fill_round_rectangle Tx, Tr, At - Tx, 6.0, 3.0
+		C.fill_circle At, Tr + 3.0, 11.0 * S
+		zone_add Tx - 10.0, Tr - 16.0, Tw + 20.0, 38.0, "track", 0
+		// practising with: the count-in, a click, fills, speeding up
+		double Oy = Tr + 30.0 * S
+		list str Words = {"Count-in", "Click", "Fills", SpeedUp == 0 ? "Speed up: off" : "Speed up: +" + SpeedUp.text}
+		list str Whats = {"count in", "click", "fills", "speed up"}
+		list int Ns = {0, 0, 0, 0}
+		list bool Ons = {CountIn, Click, Fills, SpeedUp > 0}
+		Oy = chips X + 16.0, Oy, W - 32.0, Words, Whats, Ns, Ons
+		// drums left out: for a student to play
+		C.set_font font("Sans", 13)
+		C.set_color SUBTEXT
+		C.write X + 18.0, Oy, "Leave out, for you to play:"
+		list str Drums
+		list str Leave
+		list int Which
+		list bool Out
+		for T in Now.Rows.length {
+			Drums.add beats.label(Now.Rows[T].Drum)
+			Leave.add "leave out"
+			Which.add (int)T
+			Out.add T < Muted.length && Muted[T]
+		}
+		chips X + 16.0, Oy + 24.0 * S, W - 32.0, Drums, Leave, Which, Out
+		// Tap, and Start (or Stop)
+		double Py = Y + H - 20.0 - 60.0 * S
+		double Bw = (W - 52.0) / 3.0
+		str TapSaid = Taps.length >= 2 && gui.now_ms - Taps[Taps.length - 1] < 2000 ? "Tap (" + Taps.length.text + ")" : "Tap"
+		big_button X + 20.0, Py, Bw, TapSaid, FIELD, TEXT, "tap"
+		big_button X + 32.0 + Bw, Py, Bw * 2.0, Playing ? "Stop" : "Start", Playing ? STOP_RED : ACCENT.copy, Playing ? "#ffffff" : ON_ACCENT.copy, "play"
+		draw_said X, Py - 28.0 * S, W
+	}
+
+	// a beat's parts, as they're counted: 1 e & a, 1 & a, 1 &
+	list str syllables int Per {
+		if Per == 4 {
+			return {"", "e", "&", "a"}
+		}
+		if Per == 3 {
+			return {"", "&", "a"}
+		}
+		if Per == 2 {
+			return {"", "&"}
+		}
+		list str Out = {""}
+		for I in Per - 1 {
+			Out.add "·"
+		}
+		return Out
+	}
+
+	void draw_said double X, double Y, double W {
+		if Said.length == 0 {
+			return
+		}
+		C.set_font font("Sans", 12)
+		C.set_color SUBTEXT
+		str Words = Said.copy
+		while Words.length > 8 && C.text_width(Words) > W - 32.0 {
+			Words = "…" + Words[Words.length - (Words.length * 4 / 5) to]
+		}
+		look.write_centered C, X + W / 2.0, Y, Words
+	}
+
+	// ---- Beat: the drums' steps, a drum's big, to change
+
+	void draw_beat double X, double Y, double W, double H {
+		double Top = draw_beat_chip X, Y, W
+		// the beat or its fill; the bar's length; swing
+		list str Words = {"Beat", "Fill", "4/4", "3/4", "6/8", "Shuffle"}
+		list str Whats = {"pattern", "pattern", "time", "time", "time", "time"}
+		list int Ns = {0, 1, 0, 1, 2, 3}
+		list bool Ons = {Pattern == 0, Pattern == 1, Now.Steps == 16 && Now.PerBeat == 4, Now.Steps == 12 && Now.PerBeat == 4, Now.Steps == 6 && Now.PerBeat == 3, Now.Steps == 12 && Now.PerBeat == 3}
+		Top = chips X + 16.0, Top, W - 32.0, Words, Whats, Ns, Ons
+		// every drum's row, small: a step tapped is changed
+		double Label = 78.0 * S
+		double Gx = X + 16.0 + Label
+		double Gw = W - 32.0 - Label
+		double Cell = Gw / (double)Now.Steps
+		double Rh = 26.0 * S
+		int Step = Playing && Seq.counting == 0 && Seq.pattern == Pattern ? Seq.step : -1
+		for T in Now.Rows.length {
+			double Ry = Top + (double)T * (Rh + 4.0)
+			bool Mine = (int)T == Track
+			if Mine {
+				C.set_color FIELD
+				C.fill_round_rectangle X + 10.0, Ry - 2.0, W - 20.0, Rh + 4.0, look.control_radius
+			}
+			C.set_font font(Mine ? "Sans Bold" : "Sans", 12)
+			C.set_color Mine ? ACCENT.copy : TEXT.copy
+			C.write X + 18.0, Ry + (Rh - 15.0 * S) / 2.0, beats.label(Now.Rows[T].Drum)
+			zone_add X + 10.0, Ry - 2.0, Label, Rh + 4.0, "track", (int)T
+			for I in Now.Steps {
+				double Level = Pattern == 0 ? Now.Rows[T].Beat[I] : Now.Rows[T].Fill[I]
+				double Px = Gx + Cell * (double)I
+				bool OnBeat = (int)I % Now.PerBeat == 0
+				str Off = OnBeat ? BORDER.copy : (Mine ? TRACK.copy : FIELD.copy)
+				C.set_color Level > 0.0 ? (Level >= 0.85 ? ACCENT.copy : (Level >= 0.5 ? GOOD.copy : FAINT.copy)) : Off
+				C.fill_round_rectangle Px + 1.0, Ry, Cell - 2.0, Rh, 3.0
+				if (int)I == Step {
+					C.set_color WARM
+					C.set_line_width 2.0
+					C.round_rectangle Px + 1.0, Ry, Cell - 2.0, Rh, 3.0
+				}
+				zone_add Px, Ry - 2.0, Cell, Rh + 4.0, "cell", (int)T * 100 + (int)I
+			}
+		}
+		double Ey = Top + (double)Now.Rows.length * (Rh + 4.0) + 8.0
+		list str Adds = {"+ Drum", "Remove " + beats.label(Now.Rows[Track].Drum), "Swing " + ((int)Now.Swing).text + "% −", "+"}
+		list str AddWhats = {"add drum", "remove drum", "less swing", "more swing"}
+		list int AddNs = {0, 0, 0, 0}
+		list bool AddOns = {false, false, false, false}
+		Ey = chips X + 16.0, Ey, W - 32.0, Adds, AddWhats, AddNs, AddOns
+		// the drum being changed, big: a row for each beat
+		double Bottom = Y + H - 20.0 - 46.0 * S
+		C.set_font font("Sans Bold", 15)
+		C.set_color TEXT
+		C.write X + 18.0, Ey, beats.label(Now.Rows[Track].Drum) + (Pattern == 1 ? ", in the fill" : "") + ": tap a step"
+		double By = Ey + 28.0 * S
+		int Beats = Now.Steps / Now.PerBeat
+		double Gap = 8.0
+		double Pw = (W - 32.0 - Gap * (double)(Now.PerBeat - 1)) / (double)Now.PerBeat
+		double Ph = (Bottom - By - 8.0 - Gap * (double)(Beats - 1)) / (double)Beats
+		Ph = Ph > 64.0 * S ? 64.0 * S : Ph
+		list str Parts = syllables Now.PerBeat
+		for B in Beats {
+			for P in Now.PerBeat {
+				int I = (int)B * Now.PerBeat + (int)P
+				double Level = Pattern == 0 ? Now.Rows[Track].Beat[I] : Now.Rows[Track].Fill[I]
+				double Px = X + 16.0 + (double)P * (Pw + Gap)
+				double Py = By + (double)B * (Ph + Gap)
+				C.set_color Level > 0.0 ? (Level >= 0.85 ? ACCENT.copy : (Level >= 0.5 ? GOOD.copy : FAINT.copy)) : FIELD.copy
+				C.fill_round_rectangle Px, Py, Pw, Ph, look.control_radius
+				if I == Step {
+					C.set_color WARM
+					C.set_line_width 3.0
+					C.round_rectangle Px, Py, Pw, Ph, look.control_radius
+				}
+				C.set_font font("Sans Bold", 15)
+				C.set_color Level > 0.0 ? ON_ACCENT.copy : SUBTEXT.copy
+				str Word = P == 0 ? (B + 1).text : Parts[P].copy
+				if Level >= 0.85 {
+					Word += " !"
+				} else if Level > 0.0 && Level < 0.5 {
+					Word = "(" + Word + ")"
+				}
+				look.write_centered C, Px + Pw / 2.0, Py + (Ph - 19.0 * S) / 2.0, Word
+				zone_add Px, Py, Pw, Ph, "pad step", I
+				C.part "button", beats.label(Now.Rows[Track].Drum) + " " + Word, Px, Py, Pw, Ph
+			}
+		}
+		// keeping it, and out
+		list str Ends = {"Save", "Export", shell.has("ANDROID_ROOT") ? "" : "To CabBus"}
+		if Now.Mine {
+			Ends.add "Delete"
+		}
+		double Ex = X + 16.0
+		for E in Ends {
+			if E.length == 0 {
+				continue
+			}
+			Ex += chip(Ex, Bottom, E, E.lower, 0, E == "Save") + 8.0
+		}
+		draw_said X, Bottom - 22.0 * S, W
+	}
+
+	// ---- Pads: the beat's drums, to play along on
+
+	void draw_pads double X, double Y, double W, double H {
+		double Top = draw_beat_chip X, Y, W
+		list str Keys = pad_keys
+		int N = (int)Now.Rows.length
+		int Cols = W > 700.0 ? 4 : 2
+		int Rows = (N + Cols - 1) / Cols
+		double Gap = 12.0
+		double Bottom = Y + H - 20.0 - 60.0 * S - 12.0
+		double Pw = (W - 32.0 - Gap * (double)(Cols - 1)) / (double)Cols
+		double Ph = (Bottom - Top - Gap * (double)(Rows - 1)) / (double)Rows
+		Ph = Ph > Pw ? Pw : Ph
+		long At = gui.now_ms
+		for I in N {
+			double Px = X + 16.0 + (double)((int)I % Cols) * (Pw + Gap)
+			double Py = Top + (double)((int)I / Cols) * (Ph + Gap)
+			bool Lit = I < PadLit.length && At - PadLit[I] < 140
+			C.set_color Lit ? ACCENT.copy : FIELD.copy
+			C.fill_round_rectangle Px, Py, Pw, Ph, look.control_radius * 2.0
+			C.set_font font("Sans Bold", 20)
+			C.set_color Lit ? ON_ACCENT.copy : TEXT.copy
+			look.write_centered C, Px + Pw / 2.0, Py + Ph / 2.0 - 18.0 * S, beats.label(Now.Rows[I].Drum)
+			if I < Keys.length && !shell.has("ANDROID_ROOT") {
+				C.set_font font("Sans", 13)
+				C.set_color Lit ? ON_ACCENT.copy : SUBTEXT.copy
+				look.write_centered C, Px + Pw / 2.0, Py + Ph / 2.0 + 10.0 * S, Keys[I].upper
+			}
+			zone_add Px, Py, Pw, Ph, "pad", (int)I
+			C.part "button", beats.label(Now.Rows[I].Drum), Px, Py, Pw, Ph
+		}
+		double By = Y + H - 20.0 - 60.0 * S
+		double Bw = (W - 52.0) / 3.0
+		C.set_font font("Sans Bold", 22)
+		C.set_color TEXT
+		look.write_centered C, X + 20.0 + Bw / 2.0, By + 14.0 * S, Bpm.text
+		big_button X + 32.0 + Bw, By, Bw * 2.0, Playing ? "Stop the beat" : "Play the beat", Playing ? STOP_RED : ACCENT.copy, Playing ? "#ffffff" : ON_ACCENT.copy, "play"
+	}
+
+	list str pad_keys {
+		return {"a", "s", "d", "f", "j", "k", "l", ";"}
+	}
+
+	void strike int I {
+		if I < 0 || I >= Now.Rows.length {
+			return
+		}
+		sound.play_drum Now.Rows[I].Drum, 0.9
+		while PadLit.length < Now.Rows.length {
+			PadLit.add 0
+		}
+		PadLit[I] = gui.now_ms
+		tell "pad " + Now.Rows[I].Drum
+		C.redraw
+	}
+
+	// ---- the lists: beats (by style), and drums to add
+
+	list str list_items {
+		list str Items
+		if Choosing == "beats" {
+			str Style = ""
+			for B in Library {
+				if B.Style != Style {
+					Style = B.Style.copy
+					Items.add "# " + Style
+				}
+				Items.add B.Name.copy
+			}
+		} else {
+			for D in beats.drum_choices {
+				Items.add beats.label(D)
+			}
+		}
+		return Items
+	}
+
+	void draw_list double X, double Y, double W, double H {
+		look.card_edged C, X + 12.0, Y + 12.0, W - 24.0, H - 24.0, ACCENT
+		list str Items = list_items
+		C.clip X + 14.0, Y + 14.0, W - 28.0, H - 28.0
+		double Ly = Y + 20.0 - ListScroll
+		int Beat = 0
+		for I in Items.length {
+			if Items[I].starts_with "# " {
+				C.set_font font("Sans Bold", 12)
+				C.set_color SUBTEXT
+				str Head = Items[I][2 to]
+				C.write X + 32.0, Ly + 14.0 * S, Head.upper
+				Ly += 36.0 * S
+				continue
+			}
+			bool On = Choosing == "beats" && Beat == Chosen
+			if On {
+				C.set_color FIELD
+				C.fill_round_rectangle X + 20.0, Ly, W - 40.0, 46.0 * S, look.control_radius
+			}
+			C.set_font font("Sans", 16)
+			C.set_color On ? ACCENT.copy : TEXT.copy
+			C.write X + 36.0, Ly + 13.0 * S, Items[I]
+			zone_add X + 20.0, Ly, W - 40.0, 46.0 * S, "pick", Choosing == "beats" ? Beat : (int)I
+			Ly += 48.0 * S
+			Beat++
+		}
+		C.unclip
+	}
+
+	void pick int N {
+		if Choosing == "beats" {
+			Choosing = ""
+			choose N
+		} else {
+			list str Drums = beats.drum_choices
+			Choosing = ""
+			if N >= 0 && N < Drums.length {
+				add_drum Drums[N]
+			}
+		}
+		C.redraw
+	}
+
+	// ---- touch, the mouse, keys
+
+	int zone_at double X, double Y {
+		for I in Zones.length {
+			long J = Zones.length - 1 - I
+			if X >= Zones[J].X && X < Zones[J].X + Zones[J].W && Y >= Zones[J].Y && Y < Zones[J].Y + Zones[J].H {
+				return (int)J
+			}
+		}
+		return -1
+	}
+
+	void clicked {
+		int Z = zone_at((double)C.mouse_x, (double)C.mouse_y)
+		if Choosing != "" && (Z < 0 || Zones[Z].What != "pick") {
+			Choosing = ""
+			C.redraw
+			return
+		}
+		if Z < 0 {
+			return
+		}
+		zone Hit = Zones[Z].copy
+		act Hit.What, Hit.N, Hit
+	}
+
+	void act const str &What, int N, const zone &Hit {
+		if What == "page" {
+			list str Pages = {"play", "beat", "pads"}
+			show_page Pages[N]
+		} else if What == "choose beat" {
+			Choosing = "beats"
+			ListScroll = 0.0
+		} else if What == "pick" {
+			pick N
+		} else if What == "slower" {
+			set_bpm Bpm - 1
+		} else if What == "faster" {
+			set_bpm Bpm + 1
+		} else if What == "track" && Page == "play" {
+			track_to (double)C.mouse_x, Hit
+		} else if What == "track" {
+			Track = N
+		} else if What == "tap" {
+			tap
+		} else if What == "play" {
+			if Playing {
+				stop
+			} else {
+				start
+			}
+		} else if What == "count in" {
+			CountIn = !CountIn
+			practice_changed
+		} else if What == "click" {
+			Click = !Click
+			practice_changed
+		} else if What == "fills" {
+			Fills = !Fills
+			practice_changed
+		} else if What == "speed up" {
+			SpeedUp = SpeedUp == 0 ? 2 : (SpeedUp == 2 ? 5 : 0)
+			practice_changed
+		} else if What == "leave out" {
+			if N < Muted.length {
+				Muted[N] = !Muted[N]
+				Seq.set_track N, 1.0, Muted[N]
+				tell "left out " + Now.Rows[N].Drum + " " + Muted[N].text
+			}
+		} else if What == "pattern" {
+			Pattern = N
+		} else if What == "time" {
+			list int Steps = {16, 12, 6, 12}
+			list int Per = {4, 4, 3, 3}
+			set_time Steps[N], Per[N]
+		} else if What == "cell" {
+			toggle_step N / 100, N % 100
+		} else if What == "pad step" {
+			toggle_step Track, N
+		} else if What == "add drum" {
+			Choosing = "drums"
+			ListScroll = 0.0
+		} else if What == "remove drum" {
+			remove_drum
+		} else if What == "less swing" || What == "more swing" {
+			double To = Now.Swing + (What == "more swing" ? 2.0 : -2.0)
+			Now.Swing = To < 50.0 ? 50.0 : (To > 75.0 ? 75.0 : To)
+			Seq.set_swing Now.Swing
+		} else if What == "save" {
+			save_beat
+		} else if What == "export" {
+			export_beat
+		} else if What == "to cabbus" {
+			open_in_cabbus
+		} else if What == "delete" {
+			delete_beat
+		} else if What == "pad" {
+			strike N
+		}
+		C.redraw
+	}
+
+	void practice_changed {
+		settings.set "cabdrum", "count_in", CountIn ? "yes" : "no"
+		settings.set "cabdrum", "click", Click ? "yes" : "no"
+		settings.set "cabdrum", "fills", Fills ? "yes" : "no"
+		settings.set "cabdrum", "speed_up", SpeedUp.text
+		send_practice
+		tell "practice " + CountIn.text + " " + Click.text + " " + Fills.text + " " + SpeedUp.text
+	}
+
+	void track_to double Mx, const zone &Z {
+		double F = (Mx - Z.X - 10.0) / (Z.W - 20.0)
+		F = F < 0.0 ? 0.0 : (F > 1.0 ? 1.0 : F)
+		set_bpm (int)(30.0 + F * 270.0 + 0.5)
+	}
+
+	void moved {
+		if gui.mouse_held && Page == "play" && Choosing == "" {
+			int Z = zone_at((double)C.mouse_x, (double)C.mouse_y)
+			if Z >= 0 && Zones[Z].What == "track" {
+				zone TrackZone = Zones[Z].copy
+				track_to (double)C.mouse_x, TrackZone
+			}
+		}
+	}
+
+	void show_page const str &Which {
+		Page = Which.copy
+		Choosing = ""
+		tell "page " + Page
+		C.redraw
+	}
+
+	void wheeled {
+		double Steps = C.wheel_steps
+		if Choosing != "" {
+			ListScroll -= Steps * 48.0
+			ListScroll = ListScroll < 0.0 ? 0.0 : ListScroll
+		} else if Page == "play" {
+			set_bpm Bpm + (Steps > 0.0 ? 1 : -1)
+		}
+		C.redraw
+	}
+
+	moment PanAt      // (when a finger last moved)
+	int OnTrack = -1  // (the track's zone, while a finger's drawn along it)
+
+	void panned {
+		if Choosing != "" {
+			ListScroll -= C.pan_dy
+			ListScroll = ListScroll < 0.0 ? 0.0 : ListScroll
+			C.redraw
+			return
+		}
+		if Page != "play" {
+			return
+		}
+		bool Fresh = time.since(PanAt).milliseconds > 150.0
+		PanAt = time.now
+		if Fresh {
+			OnTrack = -1
+			int Z = zone_at((double)C.mouse_x - C.pan_dx, (double)C.mouse_y - C.pan_dy)
+			if Z >= 0 && Zones[Z].What == "track" {
+				OnTrack = Z
+			}
+		}
+		if OnTrack >= 0 && OnTrack < (int)Zones.length && Zones[OnTrack].What == "track" {
+			zone Along = Zones[OnTrack].copy
+			track_to (double)C.mouse_x, Along
+		}
+	}
+
+	void typed {
+		str K = key
+		if K == "escape" {
+			if Choosing != "" {
+				Choosing = ""
+			} else if Playing {
+				stop
+			}
+		} else if K == "tab" {
+			show_page Page == "play" ? "beat" : (Page == "beat" ? "pads" : "play")
+		} else if K == "space" || K == " " {
+			if Playing {
+				stop
+			} else {
+				start
+			}
+		} else if K == "up" {
+			set_bpm Bpm + 1
+		} else if K == "down" {
+			set_bpm Bpm - 1
+		} else if K == "page_up" {
+			set_bpm Bpm + 10
+		} else if K == "page_down" {
+			set_bpm Bpm - 10
+		} else if Page == "pads" {
+			list str Keys = pad_keys
+			for I in Keys.length {
+				if K == Keys[I] {
+					strike (int)I
+				}
+			}
+		} else if K == "t" {
+			tap
+		}
+		C.redraw
+	}
+
+	// (each thing told once, as it happens: for the tests)
+	void tell const str &Words {
+		if Tells {
+			println Words
+		}
+	}
+}
+
+int main {
+	drummer D
+	D.run
+	D.stop
+	return 0
+}
