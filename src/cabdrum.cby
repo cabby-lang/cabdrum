@@ -398,7 +398,7 @@ object drummer : gui.window {
 			tell "cabbus " + Midi
 			return
 		}
-		str Found = shell.run("command -v cabbus 2>/dev/null").trim
+		str Found = shell.run("command -v cabbus 2>/dev/null || true").trim
 		if Found.length == 0 {
 			Said = "CabBus isn't installed: the MIDI file's in " + Midi
 			return
