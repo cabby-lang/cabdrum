@@ -60,4 +60,8 @@ uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/bin/cabdrum $(DESTDIR)$(PREFIX)/share/applications/cabdrum.desktop \
 		$(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/cabdrum.svg
 
-.PHONY: all apk check test install uninstall
+.PHONY: all apk check test install uninstall clean
+
+clean:
+	rm -f cabdrum cabdrum.apk
+	rm -rf CabDrum.app shots
