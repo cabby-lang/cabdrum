@@ -84,6 +84,17 @@ object drummer : gui.window {
 	list long Taps
 	list long PadLit             // (each pad: when it was last struck)
 
+	// a card's edge: lit on every card while the window has the keys (as
+	// Cabpatch's border would be, round the whole window), plain without
+	str card_edge const {
+		return has_focus ? ACCENT.copy : BORDER.copy
+	}
+
+	// (the keys come or go: its cards drawn again, lit or not)
+	void keys_moved {
+		C.redraw
+	}
+
 	void build {
 		set_title "CabDrum"
 		set_size 480, 820
@@ -122,6 +133,7 @@ object drummer : gui.window {
 		C.set_description "CabDrum: a drum machine"
 		on_key typed
 		every time.milliseconds(30), tick
+		on_focus keys_moved
 	}
 
 	// ---- beats
@@ -449,6 +461,7 @@ object drummer : gui.window {
 	}
 
 	void draw {
+		str CardEdge = card_edge
 		Zones.clear
 		C.fill_with look.window_fill
 		double W = (double)C.width
@@ -458,7 +471,7 @@ object drummer : gui.window {
 		S = Fit < 1.0 ? 1.0 : (Fit > 1.4 ? 1.4 : Fit)
 		draw_tabs W
 		double Y = (double)TABS_H + G
-		look.card_at C, 0.0, Y, W, H - Y
+		look.card_edged C, 0.0, Y, W, H - Y, CardEdge
 		if Page == "beat" {
 			draw_beat 0.0, Y, W, H - Y
 		} else if Page == "pads" {
@@ -477,7 +490,8 @@ object drummer : gui.window {
 	}
 
 	void draw_tabs double W {
-		look.card_at C, 0.0, 0.0, W, (double)TABS_H
+		str CardEdge = card_edge
+		look.card_edged C, 0.0, 0.0, W, (double)TABS_H, CardEdge
 		double Third = (W - 16.0) / 3.0
 		tab_pill 8.0, Third, "Play", "play", 0
 		tab_pill 8.0 + Third, Third, "Beat", "beat", 1
