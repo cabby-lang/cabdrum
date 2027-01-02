@@ -103,7 +103,7 @@ ok "another beat chosen"
 # on Beat: a step changed (the kick's fourth), saved as yours; there next time
 cell=$(PAGE=beat press "cell" 3 "$chooser $funk")
 save=$(PAGE=beat press "save" 0)
-CABDRUM_PAGE=beat run "wait 100; $cell $(shot beat) $save"
+(CABDRUM_PAGE=beat run "wait 100; $cell $(shot beat) $save") || exit 1
 has "step kick 3 x" "the kick's fourth step: a hit"
 has "saved Funk (yours)" "saved as yours"
 ls "$XDG_DATA_HOME"/cabdrum/beats/*.beat >/dev/null 2>&1 || ls "$HOME"/.local/share/cabdrum/beats/*.beat >/dev/null 2>&1 ||
@@ -114,7 +114,7 @@ ok "a step changed, and the beat saved as yours"
 
 # out: MIDI and WAV, into ~/Music/CabDrum
 export_at=$(PAGE=beat press "export" 0)
-CABDRUM_PAGE=beat run "wait 100; $export_at"
+(CABDRUM_PAGE=beat run "wait 100; $export_at") || exit 1
 has "exported true true" "a MIDI file and a WAV file"
 [ -s "$HOME/Music/CabDrum/Funk (yours).mid" ] || fail "the MIDI file, in ~/Music/CabDrum"
 [ "$(wc -c < "$HOME/Music/CabDrum/Funk (yours).wav")" -gt 100000 ] || fail "the WAV file: four bars"
@@ -124,13 +124,13 @@ ok "out as MIDI and WAV"
 waltz=$(PAGE=beat press "time" 1)
 add=$(PAGE=beat press "add drum" 0)
 clap=$(PAGE=beat press "pick" 6 "$add")
-CABDRUM_PAGE=beat run "wait 100; $waltz $add $clap $(shot added)"
+(CABDRUM_PAGE=beat run "wait 100; $waltz $add $clap $(shot added)") || exit 1
 has "time 3/4" "3/4"
 has "added clap" "the clap added"
 ok "the bar's time changed; a drum added"
 
 # the pads: A and S, the kick and the snare
-CABDRUM_PAGE=pads run "wait 100; key a; wait 50; key s; wait 50; $(shot pads)"
+(CABDRUM_PAGE=pads run "wait 100; key a; wait 50; key s; wait 50; $(shot pads)") || exit 1
 has "pad kick" "A: the kick"
 has "pad snare" "S: the snare"
 ok "the pads"
